@@ -93,6 +93,7 @@ void display_task(void *pvPrarameters) {
     vTaskDelay(pdMS_TO_TICKS(5000));
     wifi_sniffer_display_probe();
     wifi_sniffer_display_clients();
+    // wifi_sniffer_display_beacon();
   }
   display_task_handle = NULL;
   vTaskDelete(NULL);

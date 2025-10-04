@@ -11,14 +11,14 @@ typedef struct {
   uint64_t last_seen;
 } wifi_probe_req_t;
 
-// typedef struct {
-//   uint8_t bssid[6];
-//   char ssid[MAX_SSID_LENGTH];
-//   int8_t rssid;
-//   uint8_t channel;
-//   uint32_t pakcet_count;
-//   uint64_t last_seen;
-// } ap_info_t;
+typedef struct {
+  uint8_t bssid[6];
+  char ssid[MAX_SSID_LENGTH];
+  int8_t rssid;
+  uint8_t channel;
+  uint32_t pakcet_count;
+  uint64_t last_seen;
+} ap_info_t;
 
 typedef struct {
   uint8_t client_mac[6];
@@ -33,6 +33,6 @@ typedef struct {
 void wifi_sniffer_packet_handler(void *buff, wifi_promiscuous_pkt_type_t type);
 void wifi_sniffer_display_probe(void);
 void wifi_sniffer_display_clients(void);
-// void wifi_sniffer_display_beacon();
+void wifi_sniffer_display_beacon();
 
 #endif
