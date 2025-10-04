@@ -1,0 +1,47 @@
+# ESP-IDF build output
+/build/
+/*.bin
+/*.elf
+/*.map
+/*.hex
+/*.log
+
+# ESP-IDF configuration
+sdkconfig
+sdkconfig.old
+
+# ESP-IDF Python environment
+.env/
+.venv/
+env/
+venv/
+__pycache__/
+*.pyc
+
+# ESP-IDF CMake and Ninja files
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+
+# ESP-IDF generated files
+.project
+.cproject
+.settings/
+.idea/
+.vscode/
+
+# ESP-IDF flash images
+*.img
+
+# ESP-IDF partition table
+partition_table/*.bin
+
+# Misc
+*.orig
+*.swp
+*.swo
+*.bak
+*.tmp
+.DS_Store
+Thumbs.db

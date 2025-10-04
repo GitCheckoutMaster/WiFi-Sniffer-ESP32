@@ -1,0 +1,241 @@
+#include "wifi_sniffer.h"
+
+
+wifi_probe_req_t discovered_probes[MAX_PROBES];
+packet_stats_t packets_stat;
+int probe_count = 0;
+
+client_connection_t discovered_clients[MAX_CLIENT];
+int client_connection_count = 0;
+
+uint64_t get_time_ms() {
+  return esp_timer_get_time() / 1000;
+}
+
+void extract_ssid(uint8_t *payload, int len, char *ssid) {
+  uint8_t *ptr = payload;
+  ptr += sizeof(wifi_ieee80211_hdr_t);
+  int remaining = len - sizeof(wifi_ieee80211_hdr_t);
+
+  while (remaining >= 2) {
+    uint8_t id = ptr[0];
+    uint8_t l = ptr[1];
+
+    if (remaining < 2 + l) break;
+
+    if (id == 0 && l > 0 && l <= 32) {
+      // ssid
+      strncpy(ssid, (char *)(ptr + 2), l);
+      ssid[l] = '\0';
+      break;
+    }
+    remaining -= 2 + l;
+    ptr += 2 + l;
+  }
+}
+
+void wifi_sniffer_display_clients() {
+  printf("\n=== Client Connections ===\n");
+  uint64_t current_time = get_time_ms();
+
+  for (int i = 0; i < client_connection_count; i++) {
+    uint64_t age_ms = current_time - discovered_clients[i].last_seen;
+    if (age_ms < 30000) { // show only recent clients (30s)
+      printf("%02X:%02X:%02X:%02X:%02X:%02X <-> %02X:%02X:%02X:%02X:%02X:%02X  %-32s  up:%-6lu down:%-6lu  RSSI:%3d  %llu sec ago\n",
+        discovered_clients[i].client_mac[0], discovered_clients[i].client_mac[1],
+        discovered_clients[i].client_mac[2], discovered_clients[i].client_mac[3],
+        discovered_clients[i].client_mac[4], discovered_clients[i].client_mac[5],
+
+        discovered_clients[i].ap_mac[0], discovered_clients[i].ap_mac[1],
+        discovered_clients[i].ap_mac[2], discovered_clients[i].ap_mac[3],
+        discovered_clients[i].ap_mac[4], discovered_clients[i].ap_mac[5],
+
+        discovered_clients[i].ap_ssid[0] ? discovered_clients[i].ap_ssid : "<hidden>",
+        (unsigned long) discovered_clients[i].upload_packets,
+        (unsigned long) discovered_clients[i].download_packets,
+        (int) discovered_clients[i].last_rssi,
+        (unsigned long long) (age_ms / 1000)
+      );
+    }
+  }
+  printf("\n");
+}
+
+// void wifi_sniffer_beacon_handler(wifi_promiscuous_pkt_t *pkt) {
+//   wifi_ieee80211_hdr_t *header = (wifi_ieee80211_hdr_t *) pkt->payload;
+//   char ssid[33] = {0};
+
+//   extract_ssid(pkt->payload, pkt->rx_ctrl.sig_len, ssid);
+
+//   // check if ap already exists
+//   for (int i = 0; i < ap_count; i++) {
+//     if (strcmp(discovered_aps[i].ssid, ssid) == 0) {
+//       discovered_aps[i].pakcet_count++;
+//       discovered_aps[i].last_seen = get_time_ms();
+//       return;
+//     }
+//   }
+
+//   // add a new one of does not exists
+//   if (ap_count < MAX_APS && strlen(ssid) > 0) {
+//     strncpy(discovered_aps[ap_count].ssid, ssid, 32);
+//     memcpy(discovered_aps[ap_count].bssid, header->addr3, 6);
+//     discovered_aps[ap_count].last_seen = get_time_ms();
+//     discovered_aps[ap_count].pakcet_count = 1;
+//     discovered_aps[ap_count].rssid = pkt->rx_ctrl.rssi;
+//     discovered_aps[ap_count].channel = pkt->rx_ctrl.channel;
+
+//     ap_count++;
+//   }
+
+// }
+
+void wifi_sniffer_data_frame_handler(wifi_promiscuous_pkt_t *pkt) {
+  wifi_ieee80211_hdr_t *header = (wifi_ieee80211_hdr_t *) pkt->payload;
+
+  uint8_t *dest = header->addr1;
+  uint8_t *src = header->addr2;
+  uint8_t *bssid = header->addr3;
+
+  uint8_t *client_mac = NULL;
+  int is_uploading = 0;
+
+  if (!dest || !src || !bssid) {
+    return;
+  }
+
+  if (memcmp(dest, bssid, 6) == 0) {
+    // client is sending
+    client_mac = src;
+    is_uploading = 1;
+  } else if (memcmp(src, bssid, 6) == 0) {
+    // ap is sending
+    client_mac = dest;
+    is_uploading = 0;
+  }
+
+  if (client_mac == NULL || bssid == NULL) {
+    return;
+  }
+
+  // update if existing
+  for (int i = 0; i < client_connection_count; i++) {
+    if (memcmp(discovered_clients[i].ap_mac, bssid, 6) == 0 && memcmp(discovered_clients[i].client_mac, client_mac, 6) == 0) {
+      if (is_uploading) {
+        discovered_clients[i].upload_packets++;
+      } else {
+        discovered_clients[i].download_packets++;
+      }
+      discovered_clients[i].last_rssi = pkt->rx_ctrl.rssi;
+      discovered_clients[i].last_seen = get_time_ms();
+      return;
+    }
+  }
+
+  // add a new one
+  if (client_connection_count < MAX_CLIENT) {
+    memcpy(discovered_clients[client_connection_count].ap_mac, bssid, 6);
+    memcpy(discovered_clients[client_connection_count].client_mac, client_mac, 6);
+    discovered_clients[client_connection_count].download_packets = is_uploading ? 0 : 1; 
+    discovered_clients[client_connection_count].upload_packets = is_uploading ? 1 : 0; 
+    discovered_clients[client_connection_count].last_seen = get_time_ms();
+    discovered_clients[client_connection_count].last_rssi = pkt->rx_ctrl.rssi;
+    client_connection_count ++;
+  }
+}
+
+void wifi_sniffer_probe_req_handler(wifi_promiscuous_pkt_t *pkt) {
+  wifi_ieee80211_hdr_t *header = (wifi_ieee80211_hdr_t *) pkt->payload;
+  char ssid[33] = {0};
+
+  extract_ssid(pkt->payload, pkt->rx_ctrl.sig_len, ssid);
+
+  // check if probe already exists
+  for (int i = 0; i < probe_count; i++) {
+    if (strcmp(discovered_probes[i].ssid, ssid) == 0) {
+      discovered_probes[i].count++;
+      discovered_probes[i].last_seen = get_time_ms();
+      return;
+    }
+  }
+
+  // add new one
+  if (probe_count < MAX_PROBES && strlen(ssid) > 0) {
+    strncpy(discovered_probes[probe_count].ssid, ssid, 32);
+    memcpy(discovered_probes[probe_count].device_mac, header->addr2, 6);
+    discovered_probes[probe_count].count = 1;
+    discovered_probes[probe_count].last_seen = get_time_ms();
+    probe_count++;
+  }
+}
+
+void wifi_sniffer_packet_handler(void *buff, wifi_promiscuous_pkt_type_t type) {
+  wifi_promiscuous_pkt_t *pkt = (wifi_promiscuous_pkt_t *) buff;
+  wifi_ieee80211_hdr_t *header = (wifi_ieee80211_hdr_t *) pkt->payload;
+
+  packets_stat.total_packets ++;
+
+  uint16_t frame_ctrl = header->frame_ctrl;
+  uint8_t frame_type = (frame_ctrl >> 2) & 0x03;
+  uint8_t frame_subtype = (frame_ctrl >> 4) & 0x0F;
+
+  switch (frame_type) {
+    case WIFI_PKT_MGMT:
+      packets_stat.management_packets++;
+      if (frame_subtype == WIFI_MGMT_BEACON) {
+        packets_stat.beacon_packets++;
+        // wifi_beacon_handler();
+      } 
+      else if (frame_subtype == WIFI_MGMT_PROBE_REQ) {
+        packets_stat.probe_packets++;
+        wifi_sniffer_probe_req_handler(pkt);
+      }
+      break;
+    
+    case WIFI_PKT_DATA:
+      packets_stat.data_packets++;
+      wifi_sniffer_data_frame_handler(pkt);
+      break;
+  }
+}
+
+void wifi_sniffer_display_probe() {
+  printf("\n=== Probe Request Statistics ===\n");
+  uint64_t current_time = get_time_ms();
+
+  for (int i = 0; i < probe_count; i++) {
+    if ((current_time - discovered_probes[i].last_seen) < 30000) {
+      printf("%-32s %02X:%02X:%02X:%02X:%02X:%02X %-8lu %llu sec ago\n",
+        discovered_probes[i].ssid,
+        discovered_probes[i].device_mac[0], discovered_probes[i].device_mac[1],
+        discovered_probes[i].device_mac[2], discovered_probes[i].device_mac[3],
+        discovered_probes[i].device_mac[4], discovered_probes[i].device_mac[5],
+        discovered_probes[i].count,
+        (current_time - discovered_probes[i].last_seen) / 1000
+      );
+    }
+  }
+  printf("\n");
+}
+
+// void wifi_sniffer_display_beacon(void *pvPrarameters) {
+//   printf("\n=== Beacon Statistics ===\n");
+//   uint64_t current_time = get_time_ms();
+
+//   for (int i = 0; i < ap_count; i++) {
+//     if ((current_time - discovered_aps[i].last_seen) < 30000) {
+//       printf("%-32s %02X:%02X:%02X:%02X:%02X:%02X  Ch:%-2d  RSSI:%-4d  %lu pkts  %llu sec ago\n",
+//         discovered_aps[i].ssid[0] ? discovered_aps[i].ssid : "<hidden>",
+//         discovered_aps[i].bssid[0], discovered_aps[i].bssid[1],
+//         discovered_aps[i].bssid[2], discovered_aps[i].bssid[3],
+//         discovered_aps[i].bssid[4], discovered_aps[i].bssid[5],
+//         discovered_aps[i].channel,
+//         discovered_aps[i].rssid,
+//         discovered_aps[i].pakcet_count,
+//         (current_time - discovered_aps[i].last_seen) / 1000
+//       );
+//     }
+//   }
+//   printf("\n");
+// }
+
