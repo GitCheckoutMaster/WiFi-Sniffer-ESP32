@@ -2,12 +2,14 @@ file(GLOB_RECURSE SOURCES
   "*.c"
   "*/*.c"
   "*/*/*.c"
+  "*/*/*/*.c"
 )
 
 file (GLOB_RECURSE HEADERS
   "*.h"
   "*/*.h"
   "*/*/*.h"
+  "*/*/*/*.h"
 )
 
 set(INCLUDE_DIRS ".")
