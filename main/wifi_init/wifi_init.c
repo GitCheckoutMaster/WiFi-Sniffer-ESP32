@@ -2,6 +2,7 @@
 #include "wifi_sniffer.h"
 
 const char *TAG = "WiFi Initialization";
+SemaphoreHandle_t wifi_mutex;
 
 static uint8_t current_channel = 1;
 static const uint8_t channels[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
@@ -43,14 +44,18 @@ void wifi_init(void) {
   };
   ESP_ERROR_CHECK(esp_wifi_set_promiscuous_filter(&filter));
 
+  wifi_mutex = xSemaphoreCreateMutex();
   ESP_LOGI(TAG, "WiFi monitor mode initialized to capture all packets...");
 }
 
 void wifi_channel_hopping_task(void *pvPrarameters) {
   while (channel_hopping_continue) {
-    current_channel = channels[rand() % channel_count];
-    esp_wifi_set_channel(current_channel, WIFI_SECOND_CHAN_NONE);
-    ESP_LOGI(TAG, "Switched to channel %d", current_channel);
+    if (xSemaphoreTake(wifi_mutex, portMAX_DELAY) == pdTRUE) {
+      current_channel = channels[rand() % channel_count];
+      esp_wifi_set_channel(current_channel, WIFI_SECOND_CHAN_NONE);
+      ESP_LOGI(TAG, "Switched to channel %d", current_channel);
+      xSemaphoreGive(wifi_mutex);
+    }
     vTaskDelay(pdMS_TO_TICKS(2000)); // stay on channel for 2 seconds
   }
   hopping_task_handle = NULL;
