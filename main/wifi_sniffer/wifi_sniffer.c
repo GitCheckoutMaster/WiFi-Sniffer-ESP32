@@ -161,12 +161,16 @@ void wifi_sniffer_probe_req_handler(wifi_promiscuous_pkt_t *pkt) {
 }
 
 void wifi_sniffer_packet_handler(void *buff, wifi_promiscuous_pkt_type_t type) {
+  // complete data of wifi packet (pointer)
   wifi_promiscuous_pkt_t *pkt = (wifi_promiscuous_pkt_t *) buff;
+  // this extracts the header from the packet through structure becuase wifi_ieee80211_hdr_t structure have a specific size and by converting the payload of the packet to that structure pointer it only takes header and strips the other part of the payload
   wifi_ieee80211_hdr_t *header = (wifi_ieee80211_hdr_t *) pkt->payload;
   
   packets_stat.total_packets ++;
   
+  // first 16 bits (2 bytes) of the payload are frame control bytes
   uint16_t frame_ctrl = header->frame_ctrl;
+  // then move right two bits and the take the first two bits after that (0x03 = 00000011) 
   uint8_t frame_type = (frame_ctrl >> 2) & 0x03;
   uint8_t frame_subtype = (frame_ctrl >> 4) & 0x0F;
   

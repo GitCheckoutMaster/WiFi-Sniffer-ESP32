@@ -44,7 +44,10 @@ void wifi_init(void) {
   };
   ESP_ERROR_CHECK(esp_wifi_set_promiscuous_filter(&filter));
 
+  // acts as a shared memory to prevent race situations to access data
+  // ex. you are saving AP data in a shared array and at the same time someone reads that array, it can get currupted data. This function creates a mutex just like React
   wifi_mutex = xSemaphoreCreateMutex();
+  
   ESP_LOGI(TAG, "WiFi monitor mode initialized to capture all packets...");
 }
 
@@ -98,7 +101,7 @@ void display_task(void *pvPrarameters) {
     vTaskDelay(pdMS_TO_TICKS(5000));
     wifi_sniffer_display_probe();
     wifi_sniffer_display_clients();
-    // wifi_sniffer_display_beacon();
+    wifi_sniffer_display_beacon();
   }
   display_task_handle = NULL;
   vTaskDelete(NULL);
