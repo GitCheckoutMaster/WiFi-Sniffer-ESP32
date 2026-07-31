@@ -1,6 +1,8 @@
 #include "wifi_sniffer.h"
 
 
+QueueHandle_t packet_queue = NULL;
+TaskHandle_t wifi_sniffer_task_handle = NULL;
 wifi_probe_req_t discovered_probes[MAX_PROBES];
 packet_stats_t packets_stat;
 int probe_count = 0;
@@ -161,46 +163,126 @@ void wifi_sniffer_probe_req_handler(wifi_promiscuous_pkt_t *pkt) {
 }
 
 void wifi_sniffer_packet_handler(void *buff, wifi_promiscuous_pkt_type_t type) {
-  // complete data of wifi packet (pointer)
   wifi_promiscuous_pkt_t *pkt = (wifi_promiscuous_pkt_t *) buff;
-  // this extracts the header from the packet through structure becuase wifi_ieee80211_hdr_t structure have a specific size and by converting the payload of the packet to that structure pointer it only takes header and strips the other part of the payload
-  wifi_ieee80211_hdr_t *header = (wifi_ieee80211_hdr_t *) pkt->payload;
-  
-  packets_stat.total_packets ++;
-  
-  // first 16 bits (2 bytes) of the payload are frame control bytes
-  uint16_t frame_ctrl = header->frame_ctrl;
-  // then move right two bits and the take the first two bits after that (0x03 = 00000011) 
-  uint8_t frame_type = (frame_ctrl >> 2) & 0x03;
-  uint8_t frame_subtype = (frame_ctrl >> 4) & 0x0F;
-  
-  switch (frame_type) {
-    case WIFI_PKT_MGMT:
-    packets_stat.management_packets++;
-    if (frame_subtype == WIFI_MGMT_BEACON) {
-        packets_stat.beacon_packets++;
-        wifi_sniffer_beacon_handler(pkt);
-      } 
-      else if (frame_subtype == WIFI_MGMT_PROBE_REQ) {
-        packets_stat.probe_packets++;
-        wifi_sniffer_probe_req_handler(pkt);
-      }
-      break;
+
+  queued_pkt_t packet;
+  packet.len = pkt->rx_ctrl.sig_len > MAX_QUEUED_PAYLOAD ? MAX_QUEUED_PAYLOAD : pkt->rx_ctrl.sig_len;
+  packet.rssi = pkt->rx_ctrl.rssi;
+  packet.channel = pkt->rx_ctrl.channel;
+  memcpy(packet.payload, pkt->payload, packet.len);
+  xQueueSendFromISR(packet_queue, &packet, NULL);
+}
+
+void wifi_sniffer_processing_task(void *pv) {
+  queued_pkt_t packet;
+  while (1) {
+    if (xQueueReceive(packet_queue, &packet, portMAX_DELAY) == pdTRUE) {
+      wifi_promiscuous_pkt_t pkt;
+      pkt.rx_ctrl.sig_len = packet.len;
+      pkt.rx_ctrl.rssi = packet.rssi;
+      pkt.rx_ctrl.channel = packet.channel;
+      memcpy(pkt.payload, packet.payload, packet.len);
       
-      case WIFI_PKT_DATA:
-      packets_stat.data_packets++;
-      wifi_sniffer_data_frame_handler(pkt);
-      break;
+      packets_stat.total_packets++;
+      
+      wifi_ieee80211_hdr_t *header = (wifi_ieee80211_hdr_t *) pkt.payload;
+      uint16_t frame_ctrl = header->frame_ctrl;
+      uint8_t frame_type = (frame_ctrl >> 2) & 0x03;
+      uint8_t frame_subtype = (frame_ctrl >> 4) & 0x0F;
+
+      switch (frame_type) {
+        case WIFI_PKT_MGMT:
+          packets_stat.management_packets++;
+          if (frame_subtype == WIFI_MGMT_BEACON) {
+            packets_stat.beacon_packets++;
+            wifi_sniffer_beacon_handler(&pkt);
+          } else if (frame_subtype == WIFI_MGMT_PROBE_REQ) {
+            packets_stat.probe_packets++;
+            wifi_sniffer_probe_req_handler(&pkt);
+          }
+          break;
+
+        case WIFI_PKT_DATA:
+          packets_stat.data_packets++;
+          wifi_sniffer_data_frame_handler(&pkt);
+          break;
+      }
     }
   }
-  
-  void wifi_sniffer_display_probe() {
-    printf("\n=== Probe Request Statistics ===\n");
-    uint64_t current_time = get_time_ms();
+}
+
+void start_wifi_sniffer_task(void) {
+  if (wifi_sniffer_task_handle == NULL) {
+    BaseType_t result = xTaskCreate(
+      wifi_sniffer_processing_task,
+      "wifi_sniffer",
+      4096,
+      NULL,
+      5,
+      &wifi_sniffer_task_handle
+    );
     
-    for (int i = 0; i < probe_count; i++) {
-      if ((current_time - discovered_probes[i].last_seen) < 30000) {
-        printf("%-32s %02X:%02X:%02X:%02X:%02X:%02X %-8lu %llu sec ago\n",
+    if (result == pdPASS) {
+      ESP_LOGI("TASK", "WiFi sniffer task started");
+    } else {
+      ESP_LOGI("TASK", "WiFi sniffer task failed to start");
+    }
+  } else {
+    ESP_LOGI("TASK", "WiFi sniffer task is already running");
+  }
+}
+
+void stop_wifi_sniffer_task(void) {
+  if (wifi_sniffer_task_handle != NULL) {
+    vTaskDelete(wifi_sniffer_task_handle);
+    wifi_sniffer_task_handle = NULL;
+    ESP_LOGI("TASK", "WiFi sniffer task stopped");
+  } else {
+    ESP_LOGI("TASK", "WiFi sniffer task is not running");
+  }
+}
+
+// void wifi_sniffer_packet_handler(void *buff, wifi_promiscuous_pkt_type_t type) {
+//   // complete data of wifi packet (pointer)
+//   wifi_promiscuous_pkt_t *pkt = (wifi_promiscuous_pkt_t *) buff;
+//   // this extracts the header from the packet through structure becuase wifi_ieee80211_hdr_t structure have a specific size and by converting the payload of the packet to that structure pointer it only takes header and strips the other part of the payload
+//   wifi_ieee80211_hdr_t *header = (wifi_ieee80211_hdr_t *) pkt->payload;
+  
+//   packets_stat.total_packets ++;
+  
+//   // first 16 bits (2 bytes) of the payload are frame control bytes
+//   uint16_t frame_ctrl = header->frame_ctrl;
+//   // then move right two bits and the take the first two bits after that (0x03 = 00000011) 
+//   uint8_t frame_type = (frame_ctrl >> 2) & 0x03;
+//   uint8_t frame_subtype = (frame_ctrl >> 4) & 0x0F;
+  
+//   switch (frame_type) {
+//     case WIFI_PKT_MGMT:
+//       packets_stat.management_packets++;
+//       if (frame_subtype == WIFI_MGMT_BEACON) {
+//           packets_stat.beacon_packets++;
+//           wifi_sniffer_beacon_handler(pkt);
+//         } 
+//         else if (frame_subtype == WIFI_MGMT_PROBE_REQ) {
+//           packets_stat.probe_packets++;
+//           wifi_sniffer_probe_req_handler(pkt);
+//         }
+//         break;
+        
+//     case WIFI_PKT_DATA:
+//       packets_stat.data_packets++;
+//       wifi_sniffer_data_frame_handler(pkt);
+//       break;
+//   }
+// }
+  
+void wifi_sniffer_display_probe() {
+  printf("\n=== Probe Request Statistics ===\n");
+  uint64_t current_time = get_time_ms();
+    
+  for (int i = 0; i < probe_count; i++) {
+    if ((current_time - discovered_probes[i].last_seen) < 30000) {
+      printf("%-32s %02X:%02X:%02X:%02X:%02X:%02X %-8lu %llu sec ago\n",
         discovered_probes[i].ssid,
         discovered_probes[i].device_mac[0], discovered_probes[i].device_mac[1],
         discovered_probes[i].device_mac[2], discovered_probes[i].device_mac[3],

@@ -10,7 +10,8 @@ void app_main(void)
   wifi_init();
   start_display_task();
   start_channel_hopping_task();
-  start_fake_beacon();
+  start_wifi_sniffer_task();
+  // start_fake_beacon();
 
   while (1) {
     vTaskDelay(pdMS_TO_TICKS(1000));

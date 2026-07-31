@@ -35,6 +35,8 @@ void wifi_init(void) {
   // set monitor mode
   ESP_ERROR_CHECK(esp_wifi_set_promiscuous(true));
 
+  // creating the queue to store the packets 
+  packet_queue = xQueueCreate(20, sizeof(queued_pkt_t));
   // a callback function that gets called everytime when packet gets captured
   ESP_ERROR_CHECK(esp_wifi_set_promiscuous_rx_cb(wifi_sniffer_packet_handler));
 
